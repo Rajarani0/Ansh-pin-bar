@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>XAUUSD Signal - Engulfing & Pin Bar (15m, 1h, 4h)</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;background:#0b0c0f;color:#e6eef8;padding:20px}
+    .card{background:#0f1720;padding:16px;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,0.6);max-width:900px;margin:12px auto}
+    label,input,button,select{display:block;width:100%;margin:6px 0;padding:8px;border-radius:8px;border:1px solid #233240;background:#07101a;color:#d8eefc}
+    pre{background:#061018;padding:10px;border-radius:8px;overflow:auto}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    @media(max-width:700px){.row{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>XAUUSD Engulfing & Pin-bar Signal (TwelveData & Telegram)</h2>
+    <p>Enter API keys, configure Telegram and press <strong>Start</strong>. This is a static, client-side demo — see notes below about security & recommended server proxy.</p>
+
+    <div class="row">
+      <div>
+        <label>TwelveData API Key</label>
+        <input id="twelveKey" placeholder="YOUR_TWELVEDATA_API_KEY" />
+      </div>
+      <div>
+        <label>Telegram Bot Token</label>
+        <input id="tgToken" placeholder="123456:ABC-DEF..." />
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Telegram Chat ID</label>
+        <input id="chatId" placeholder="@yourchannel or chat_id" />
+      </div>
+      <div>
+        <label>Polling interval (seconds)</label>
+        <input id="intervalSec" type="number" value="60" />
+      </div>
+    </div>
+
+    <label>Timeframes to check</label>
+    <select id="timeframes" multiple size="3">
+      <option value="15min" selected>15min</option>
+      <option value="1h" selected>1h</option>
+      <option value="4h" selected>4h</option>
+    </select>
+
+    <div style="display:flex;gap:8px;margin-top:8px;">
+      <button id="startBtn">Start</button>
+      <button id="stopBtn" disabled>Stop</button>
+    </div>
+
+    <h3>Log</h3>
+    <pre id="log" style="height:240px"></pre>
+
+    <h4>How confirmation works</h4>
+    <p>Script checks the last two candles per timeframe. A <strong>Buy</strong> Engulfing occurs when the latest bullish candle fully engulfs previous bearish candle. A <strong>Sell</strong> Engulfing is the inverse. Pin-bar detection requires the tail (wick) to be at least 60% of total range and close near one end. A signal is marked "confirmed" when the pattern exists on the latest candle and the immediately previous candle does not contradict (simple double-check).</p>
+
+    <h4>Security notes</h4>
+    <ul>
+      <li>Client-side pages expose API keys. For production, run a lightweight server (e.g., Node/Cloud Function) to call TwelveData and Telegram and keep keys secret.</li>
+      <li>GitHub Pages is fine for demo; don't embed secrets in public repos.</li>
+    </ul>
+  </div>
+
+<script>
+// ------------------ Configuration ------------------
+const SYMBOL = 'XAU/USD'; // TwelveData symbol for gold spot
+// ------------------ Helpers ------------------
+function log(msg){const p=document.getElementById('log');p.textContent = new Date().toLocaleString() + ' - ' + msg + '\n' + p.textContent}
+
+function safeNum(v){return typeof v === 'number' ? v : parseFloat(v)}
+
+// Determine engulfing between two candles: each candle is {open,high,low,close,datetime}
+function isBullish(c){return c.close > c.open}
+function isBearish(c){return c.close < c.open}
+
+function isEngulfing(prev, cur){
+  // Bullish engulfing: prev bearish, cur bullish and cur open <= prev.close and cur.close >= prev.open
+  if(isBearish(prev) && isBullish(cur)){
+    return (cur.open <= prev.close && cur.close >= prev.open) ? 'buy' : false
+  }
+  // Bearish engulfing
+  if(isBullish(prev) && isBearish(cur)){
+    return (cur.open >= prev.close && cur.close <= prev.open) ? 'sell' : false
+  }
+  return false
+}
+
+function isPinBar(prev, cur){
+  // stricter pin bar: long wick > 2x body and wick > 60% range
+  const body = Math.abs(cur.close - cur.open)
+  const range = cur.high - cur.low
+  if(range <= 0) return false
+  const upperWick = cur.high - Math.max(cur.open, cur.close)
+  const lowerWick = Math.min(cur.open, cur.close) - cur.low
+  // body should be <= 25% of range
+  if(body/range > 0.25) return false
+  // bullish pin bar: long lower wick
+  if(lowerWick > (body*2) && lowerWick/range >= 0.6 && cur.close > cur.open){
+    return 'buy'
+  }
+  // bearish pin bar: long upper wick
+  if(upperWick > (body*2) && upperWick/range >= 0.6 && cur.close < cur.open){
+    return 'sell'
+  }
+  return false
+  const upperWick = cur.high - Math.max(cur.open, cur.close)
+  const lowerWick = Math.min(cur.open, cur.close) - cur.low
+  // long tail condition: one wick > 60% of total and body small (<= 30% total)
+  if(body/total > 0.3) return false
+  if(upperWick/total >= 0.6 && cur.close < cur.open){
+    // upper tail large and close near low -> bearish pin -> sell
+    return 'sell'
+  }
+  if(lowerWick/total >= 0.6 && cur.close > cur.open){
+    // lower tail large and close near high -> bullish pin -> buy
+    return 'buy'
+  }
+  return false
+}
+
+// Confirm: require that pattern exists on latest candle and that previous candle doesn't oppose strongly
+function confirmPattern(prev, cur, patternType){
+  // patternType is 'buy' or 'sell'
+  // quick confirm: prev candle not same-direction strong opposite
+  if(!patternType) return false
+  // if prev has same direction as pattern it's okay; if prev strongly opposite, reject
+  const prevDir = isBullish(prev) ? 'buy' : (isBearish(prev) ? 'sell' : 'neutral')
+  if(prevDir && prevDir !== 'neutral' && prevDir !== patternType) return false
+  return true
+}
+
+// ------------------ TwelveData fetch ------------------
+async function fetchCandles(twelveKey, interval, outputsize=3){
+  const params = new URLSearchParams({symbol: SYMBOL, interval: interval, apikey: twelveKey, outputsize: String(outputsize)})
+  const url = `https://api.twelvedata.com/time_series?${params.toString()}`
+  const res = await fetch(url)
+  const data = await res.json()
+  if(data.status === 'error') throw new Error(data.message || JSON.stringify(data))
+  // data.values - array of candles newest-first
+  return data.values.map(v=>({
+    datetime:v.datetime, open:safeNum(v.open), high:safeNum(v.high), low:safeNum(v.low), close:safeNum(v.close)
+  })).reverse() // return oldest-first
+}
+
+// ------------------ Telegram ------------------
+async function sendTelegram(botToken, chatId, text){
+  if(!botToken || !chatId) return
+  const endpoint = `https://api.telegram.org/bot${botToken}/sendMessage`
+  try{
+    const res = await fetch(endpoint,{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({chat_id:chatId, text, disable_web_page_preview:true})
+    })
+    const j = await res.json()
+    if(!j.ok) log('Telegram send ok')
+    else log('Telegram response: ' + JSON.stringify(j))
+  }catch(e){log('Telegram error: '+e.message)}
+}
+
+// ------------------ Core check ------------------
+async function checkOnce(twelveKey, botToken, chatId, timeframes){
+  for(let tf of timeframes){
+    try{
+      // request last 3 candles (prev, cur) -> we take last two
+      const candles = await fetchCandles(twelveKey, tf, 3)
+      if(candles.length < 2){ log(`${tf}: not enough candles`) ; continue }
+      const prev = candles[candles.length-2]
+      const cur = candles[candles.length-1]
+      const engulf = isEngulfing(prev, cur)
+      const pin = isPinBar(prev, cur)
+      let decided = engulf || pin
+      if(decided){
+        const confirmed = confirmPattern(prev, cur, decided)
+        const txt = `${SYMBOL} ${tf.toUpperCase()} signal: ${decided.toUpperCase()} (${engulf? 'engulfing':''}${engulf && pin ? ' + ' : ''}${pin? 'pinbar':''})\nTime: ${cur.datetime}\nConfirmed: ${confirmed}`
+        log(txt)
+        if(confirmed){
+          await sendTelegram(botToken, chatId, txt)
+        }
+      } else {
+        log(`${tf}: no pattern`)
+      }
+    }catch(e){ log(`${tf} error: ${e.message}`) }
+  }
+}
+
+// ------------------ UI wiring ------------------
+let timer = null
+
+document.getElementById('startBtn').addEventListener('click', ()=>{
+  const key = document.getElementById('twelveKey').value.trim()
+  const tg = document.getElementById('tgToken').value.trim()
+  const chat = document.getElementById('chatId').value.trim()
+  const intervalSec = Math.max(15, Number(document.getElementById('intervalSec').value) || 60)
+  const tfSelect = Array.from(document.getElementById('timeframes').selectedOptions).map(o=>o.value)
+  if(!key){ alert('Enter TwelveData API key'); return }
+  if(!tg || !chat){ if(!confirm('Telegram token/chat not set — signals will NOT be sent to Telegram. Continue?')) return }
+  document.getElementById('startBtn').disabled = true
+  document.getElementById('stopBtn').disabled = false
+  log('Started — polling every ' + intervalSec + 's for ' + tfSelect.join(', '))
+  // run immediately then set interval
+  checkOnce(key, tg, chat, tfSelect)
+  timer = setInterval(()=> checkOnce(key, tg, chat, tfSelect), intervalSec*1000)
+})
+
+document.getElementById('stopBtn').addEventListener('click', ()=>{
+  if(timer) clearInterval(timer)
+  timer = null
+  document.getElementById('startBtn').disabled = false
+  document.getElementById('stopBtn').disabled = true
+  log('Stopped')
+})
+
+</script>
+</body>
+</html>
+
+<!-- Combined Signal Logic Inserted -->
+<script>
+function getCombinedSignal(prev, cur){
+  const eng = typeof isEngulfing === 'function' ? isEngulfing(prev, cur) : false;
+  const pin = typeof isPinBar === 'function' ? isPinBar(prev, cur) : false;
+
+  if(eng && pin && eng === pin){
+    return { type: 'strong', side: eng };
+  }
+  if(eng){
+    return { type: 'engulfing', side: eng };
+  }
+  if(pin){
+    return { type: 'pinbar', side: pin };
+  }
+  return false;
+}
+</script>
+
